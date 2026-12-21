@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::io;
+use std::io::Write;
 
 const DB_PATH: &str = "/var/lib/rad/installed";
 
@@ -44,7 +45,7 @@ pub fn clear_cache() {
             ),
         }
     } else {
-        println!("[rad] {} {} doesn't exist! This means we have nothing to clear, but if it doesn't exist it is not mounted as tmpfs. Be carefully, your hard drive will die faster if you don't use build dir as a tmpfs. You should add the next line to /etc/fstab:", "Warning:".yellow(), "/var/tmp/rad/build".yellow());
+        println!("[rad] {} {} doesn't exist! This means we have nothing to clear, but if it doesn't exist it is not mounted as tmpfs. Be carefully, your hard drive will die faster if you don't use build dir as a tmpfs. You should add the next line to /etc/fstab:", "Warning:".purple(), "/var/tmp/rad/build".yellow());
         println!("  - {}", "tmpfs	/var/tmp/rad/build		tmpfs		rw,nosuid,nodev,size=<Max TMPFS Size>,mode=0755	0	0".cyan().bold());
         println!("[rad] Be carefully with this, you should know what are you doing")
     }
@@ -61,9 +62,10 @@ pub fn clear_cache() {
 }
 
 fn ask_to_remove() -> io::Result<()> {
-    println!("[rad] Are you sure that you want remove this package? Y/n");
+    print!("[rad] Are you sure that you want remove this package? [Y/n]: ");
+    io::stdout().flush().unwrap();
     let mut buffer = String::new();
-    match io::stdin().read_line(&mut buffer) {
+        match io::stdin().read_line(&mut buffer) {
         Ok(_) => {},
         Err(error) => println!("[rad] {} {}", "Error:".red(), error),
     }
@@ -77,7 +79,7 @@ fn ask_to_remove() -> io::Result<()> {
             std::process::exit(0);     
         }
         _ => {
-            eprintln!("[rad] What, Comrade? Ich verstehe nicht");
+            eprintln!("[rad] I don't understand you");
             let _ = ask_to_remove();
             return Ok(()); 
         }
@@ -197,7 +199,7 @@ pub fn remove_package(input_name: &str) -> std::io::Result<()> {
 
     let content = fs::read_to_string(&manifest_path)?;
 
-    println!("\n[rad] {} is installed, going to remove files:\n{}", pkg_atom, content.yellow());
+    print!("[rad] {} is installed, going to remove files:\n{}", pkg_atom, content.yellow());
     if config.build.ask { let _ = ask_to_remove(); }
 
     println!("[rad] removing package: {}", pkg_atom);
@@ -240,7 +242,7 @@ pub fn remove_package(input_name: &str) -> std::io::Result<()> {
     let meta_path = format!("/var/lib/rad/meta/{}.toml", pkg_atom);
     if Path::new(&meta_path).exists() {
         if let Err(e) = fs::remove_file(&meta_path) {
-            eprintln!("[rad] {} could not remove metadata file: {}", "warning:".purple(), e);
+            eprintln!("[rad] {} could not remove metadata file: {}", "Warning:".purple(), e);
         }
     }
 

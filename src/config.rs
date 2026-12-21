@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::fs;
 
 #[derive(Deserialize, Default)]
@@ -9,6 +10,42 @@ pub struct Config {
     pub build: BuildConfig,
     #[serde(default)]
     pub repo: RepoConfig,
+    #[serde(default, rename = "use")]
+    pub use_cfg: UseConfig,
+}
+
+#[derive(Deserialize, Default)]
+pub struct UseConfig {
+    #[serde(default)]
+    pub flags: Vec<String>,
+    #[serde(default)]
+    pub package: HashMap<String, Vec<String>>,
+}
+
+impl UseConfig {
+
+    pub fn effective(&self, atom: &str) -> Vec<String> {
+        let mut set = Vec::new();
+        apply_flags(&mut set, &self.flags);
+        if let Some(over) = self.package.get(atom) {
+            apply_flags(&mut set, over);
+        }
+        set
+    }
+}
+
+fn apply_flags(set: &mut Vec<String>, items: &[String]) {
+    for item in items {
+        let item = item.trim();
+        if let Some(name) = item.strip_prefix('-') {
+            set.retain(|f| f != name);
+        } else {
+            let name = item.strip_prefix('+').unwrap_or(item);
+            if !name.is_empty() && !set.iter().any(|f| f == name) {
+                set.push(name.to_string());
+            }
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]

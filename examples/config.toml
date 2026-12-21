@@ -19,4 +19,18 @@ overlays = [
 	"https://raw.githubusercontent.com/adolfisveryavgn/radpkg/main/unstable"
 ]
 
+[use]
+flags = [
+	"dinit",
+	"nouveau",
+	"wayland",
+	"-systemd",
+	"x11",
+	"pipewire",
+	"screencast"
+]
+
+#[use.package]
+#"games-engines/tes3mp" = ["-browser"]
+
 # End

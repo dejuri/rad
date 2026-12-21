@@ -140,6 +140,7 @@ pub fn install_package(pkg_name: &str, prefix: &str, force: bool, askable: bool,
     };
 
     let category = atom.rsplit_once('/').map(|(c, _)| c).unwrap_or("");
+    let use_flags = config.use_cfg.effective(&atom);
 
     let installed_meta = crate::meta::read_meta(&atom);
 
@@ -256,7 +257,7 @@ pub fn install_package(pkg_name: &str, prefix: &str, force: bool, askable: bool,
 
     processing.insert(pkg.name.clone());
 
-    for dep in &pkg.depends {
+    for dep in &pkg.effective_depends(&use_flags) {
         let dep_atom = index::resolve_with_source(dep, &config)
             .map(|(a, _)| a)
             .unwrap_or_else(|_| dep.clone());
@@ -290,7 +291,7 @@ pub fn install_package(pkg_name: &str, prefix: &str, force: bool, askable: bool,
     let _ = fs::remove_dir_all(&dest_dir);
     fs::create_dir_all(&dest_dir).unwrap();
 
-    if let Err(e) = build_and_install(&pkg, &src_dir, prefix, &dest_dir, false) {
+    if let Err(e) = build_and_install(&pkg, &src_dir, prefix, &dest_dir, false, &use_flags) {
         eprintln!("[rad] {} {}", "build error:".red(), e);
         spill::release(&pkg.name);
         processing.remove(&pkg.name);
@@ -300,7 +301,7 @@ pub fn install_package(pkg_name: &str, prefix: &str, force: bool, askable: bool,
     // 32 bit build if needed
     if config.arch.multilib && pkg.multilib_support {
         println!("[rad] This package is multilib, so i build 32-bit version now");
-        if let Err(e) = build_and_install(&pkg, &src_dir, prefix, &dest_dir, true) {
+        if let Err(e) = build_and_install(&pkg, &src_dir, prefix, &dest_dir, true, &use_flags) {
             eprintln!("[rad] {} {}", "multilib build error:".red(), e);
             processing.remove(&pkg.name);
             return fail(format!("32-bit build of {} failed", atom));
@@ -323,7 +324,7 @@ pub fn install_package(pkg_name: &str, prefix: &str, force: bool, askable: bool,
         if let Err(e) = register_package_files(&atom, &dest_dir) {
             eprintln!("[rad] Registration error: {}", e);
         }
-        if let Err(e) = write_meta(&atom, &target_version, category, &pkg.depends) {
+        if let Err(e) = write_meta(&atom, &target_version, category, &pkg.effective_depends(&use_flags), &use_flags) {
             eprintln!("[rad] Error writing meta: {}", e);
         }
         if let Some(pb) = pb {
@@ -355,7 +356,7 @@ pub fn install_package(pkg_name: &str, prefix: &str, force: bool, askable: bool,
 
     if going_install {
         for (i, cmd_str) in post_install.iter().enumerate() {
-            let expanded_cmd = interpolate_cmd(cmd_str, &pkg, &target_version);
+            let expanded_cmd = interpolate_cmd(cmd_str, &pkg, &target_version, &use_flags);
             let mut cmd = Command::new("sh");
             cmd.arg("-c").arg(&expanded_cmd);
             cmd.env("LIBDIR", &current_libdir)
@@ -374,7 +375,7 @@ pub fn install_package(pkg_name: &str, prefix: &str, force: bool, askable: bool,
         }
     }
 
-    // Remove outdated files, that weren't installed in new version of package
+    // Remove outdated files, which weren't installed in new version of package
     if (force || needs_upgrade) && !old_files.is_empty() {
         cleanup_orphaned_files(&atom, &old_files);
     }
@@ -443,10 +444,10 @@ fn sha256_file(path: &str) -> io::Result<String> {
     }
     Ok(hex::encode(h.finalize()))
 }
-// Mismatch is always an error; a missing hash is only a warning for now
+// Mismatch is always an error and a missing hash is only a warning for now
 fn verify_archive(pkg: &Package, path: &str, target_version: &str) -> Result<(), String> {
     let Some(expected) = pkg.get_sha256_for_version(target_version) else {
-        eprintln!("[rad] {} {} has no sha256, source is not verified", "Warning:".yellow(), pkg.name);
+        eprintln!("[rad] {} {} has no sha256, source is not verified", "Warning:".purple(), pkg.name);
         return Ok(());
     };
     let got = sha256_file(path).map_err(|e| format!("cannot hash {}: {}", path, e))?;
@@ -462,12 +463,14 @@ fn verify_archive(pkg: &Package, path: &str, target_version: &str) -> Result<(),
 }
 pub fn download_and_extract(pkg: &Package, target_version: &str) -> Result<String, String> {
     let work_dir = format!("/var/tmp/rad/build/{}", pkg.name);
-    spill::release(&pkg.name); // drop a stale spill mount from an earlier failed run
+
+    // drop a stale spill mount from an earlier failed run
+    spill::release(&pkg.name);
     fs::create_dir_all(&work_dir).map_err(|e| format!("cannot create build dir: {}", e))?;
 
     // Skip downloading if no source
     if pkg.source.is_empty() {
-        println!("[rad] {} {} is proprietary and has no specified sha256, source is not verified", "Warning:".yellow(), pkg.name);
+        println!("[rad] {} {} is proprietary and has no specified sha256, source is not verified", "Warning:".purple(), pkg.name);
         return Ok(work_dir);
     }
 
@@ -524,6 +527,7 @@ pub fn build_and_install(
     prefix: &str,
     dest_dir: &str,
     is_m32: bool,
+    use_flags: &[String],
 ) -> Result<(), String> {
     fs::create_dir_all(dest_dir).unwrap();
     let mut current_configure_args = pkg.configure_args.clone();
@@ -670,7 +674,7 @@ pub fn build_and_install(
                 .cloned()
                 .unwrap_or_default();
             for (i, cmd_str) in build_commands.iter().enumerate() {
-                let expanded_cmd = interpolate_cmd(cmd_str, pkg, &target_version);
+                let expanded_cmd = interpolate_cmd(cmd_str, &pkg, &target_version, &use_flags);
                 let mut cmd = Command::new("sh");
                 cmd.arg("-c").arg(&expanded_cmd);
                 if Path::new(src_dir).exists() {
@@ -685,12 +689,12 @@ pub fn build_and_install(
                     .env("RAD_CORES", &cores);
                 run_cmd(
                     cmd,
-                    &format!("Build step {}/{}: {}", i + 1, build_commands.len(), cmd_str),
+                    &format!("Build step {}/{}: {}", i + 1, build_commands.len(), expanded_cmd),
                     pkg.verbose,
                 )?;
             }
             for (i, cmd_str) in install_commands.iter().enumerate() {
-                let expanded_cmd = interpolate_cmd(cmd_str, pkg, &target_version);
+                let expanded_cmd = interpolate_cmd(cmd_str, &pkg, &target_version, &use_flags);
                 let mut cmd = Command::new("sh");
                 cmd.arg("-c").arg(&expanded_cmd);
 
@@ -707,7 +711,7 @@ pub fn build_and_install(
                     .env("RAD_CORES", &cores);
                 run_cmd(
                     cmd,
-                    &format!("Install step {}/{}: {}", i + 1, install_commands.len(), cmd_str),
+                    &format!("Install step {}/{}: {}", i + 1, install_commands.len(), expanded_cmd),
                     pkg.verbose,
                 )?;
             }
@@ -781,7 +785,7 @@ pub fn run_cmd(mut cmd: Command, label: &str, verbose: bool) -> Result<(), Strin
         Err(f) => f,
     };
 
-    // Build dir (tmpfs) full? Move the build tree to disk and retry this step once.
+    // Build dir (tmpfs) full? Move the build tree to disk and retry this step once
     if let Some(root) = cmd.get_current_dir().and_then(spill::build_root_of) {
         if (fail.enospc || spill::low_on_space(&root)) && spill::try_spill(&root) {
             println!("[rad] {} - retrying with the build tree on disk", label);
@@ -794,6 +798,7 @@ pub fn run_cmd(mut cmd: Command, label: &str, verbose: bool) -> Result<(), Strin
 
     if fail.captured {
         println!("[rad] {} - failed", label);
+        
         // On failure we still want the logs, even without -v
         io::Write::write_all(&mut io::stdout(), &fail.stdout).ok();
         io::Write::write_all(&mut io::stderr(), &fail.stderr).ok();

@@ -26,7 +26,7 @@ fn run_install(result: Result<(), Box<dyn std::error::Error>>) {
     }
 }
 
-fn main() {
+fn main()  {
     let config = load_config();
     let version = option_env!("CARGO_PKG_VERSION").unwrap_or("unknown");
     let prefix = "/usr";
@@ -41,44 +41,89 @@ fn main() {
 
     if env::args().len() < 2 {
         eprintln!(
-            "[rad] Comrade, please specify a valid argument, use -h or --help"
+            "[rad] Comrade, please specify a valid argument\nTry 'rad --help' for more information"
         );
         return;
     }
 
-    let verbose = pargs.contains(["-v", "--verbose"]);
-    rad::set_verbose(verbose);
+    let mut help = false;
+    while pargs.contains(["-h", "--help"]) {
+        help = true;
+    }
 
-    let help = pargs.contains(["-h", "--help"]);
-    let info = pargs.contains(["-I", "--info"]);
-    let ver = pargs.contains(["-V", "--version"]);
-    let sync = pargs.contains(["-s", "--sync"]);
-    let remove_pkg: Option<String> = pargs.opt_value_from_str(["-C", "--clear"]).ok().flatten();
-    let clear = pargs.contains(["-C", "--clear"]);
-    let list = pargs.contains(["-L", "--list"]);
-    let hello = pargs.contains("--hello");
-    let local = pargs.contains(["-l", "--local"]);
-    let install_pkg: Option<String> = pargs.opt_value_from_str(["-i", "--install"]).ok().flatten();
+    let mut ver = false;
+    while pargs.contains(["-V", "--version"]) {
+        ver = true;
+    }
+
+    let mut sync = false;
+    while pargs.contains(["-s", "--sync"]) {
+        sync = true;
+    }
+
+    let mut list = false;
+    while pargs.contains(["-L", "--list"]) {
+        list = true;
+    }
+
+    let mut info = false;
+    while pargs.contains(["-I", "--info"]) {
+        info = true;
+    }
+
+    let mut clear = false;
+    while pargs.contains(["-C", "--clear"]) {
+        clear = true;
+    }
+
+    let mut local = false;
+    while pargs.contains(["-l", "--local"]) {
+        local = true;
+    }
+
+    let mut verbose = false;
+    while pargs.contains(["-v", "--verbose"]) {
+        verbose = true;
+    }
+    let mut hello = false;
+    while pargs.contains("--hello") {
+        hello = true;
+    }
+    rad::set_verbose(verbose);
     let force_pkg: Option<String> = pargs.opt_value_from_str(["-f", "--force"]).ok().flatten();
     let build_pkg: Option<String> = pargs.opt_value_from_str(["-b", "--build"]).ok().flatten();
     let pkg_info: Option<String> = pargs.opt_value_from_str(["-P", "--pkg-info"]).ok().flatten();
-    
+    let remove_pkg: Option<String> = pargs.opt_value_from_str(["-C", "--clear"]).ok().flatten();
+    let old_install_pkg: Option<String> = pargs.opt_value_from_str(["-i", "--install"]).ok().flatten();
+    let mut install_pkg: Option<String> = None;
+
+    for arg in pargs.finish() {
+    let s = arg.to_string_lossy();
+
+    if s.starts_with('-') {
+        eprintln!("[rad] {} unknown option: {}. Try --help", "Error:".red(), s);
+        std::process::exit(1);
+    }
+
+    if install_pkg.is_none() {
+        install_pkg = Some(s.into_owned());
+    }
+}
 
     if help {
         println!(
             "{} v{}\n\n  \
-            Usage: rad [command]\n\n  \
-            Arguments:\n    \
+            Usage: rad (Argument) (Package)\n\n  \
+            Arguments (don't specify to install package):\n    \
                 -h, --help              print this menu\n    \
                 -V, --version           print rad version\n    \
                 -s, --sync              sync package index of current repository\n    \
                 -L, --list              list installed packages\n    \
                 -I, --info              info about rad on your system\n    \
-                -C, --clear (<pkg>)     clear rad cache or package files if specified\n    \
-                -i, --install <pkg>     install a package (newest version, or <pkg>@<version>)\n    \
-                -b, --build <pkg>       build package source without installing\n    \
-                -f, --force <pkg>       force package installation\n    \
-                -P, --pkg-info <pkg>    info about specific package (also <pkg>@<version>)\n\n  \
+                -C, --clear (Pkg)       clear rad cache or package files if specified\n    \
+                -b, --build Pkg         build package source without installing\n    \
+                -f, --force Pkg         force package installation\n    \
+                -P, --pkg-info Pkg      info about specific package (also Pkg@Version)\n\n  \
             Options:\n    \
                 -l, --local             use path of local toml package (with -i, -f, -b and -P)\n    \
                 -v, --verbose           show full build command output instead of a progress bar\n\n  \
@@ -89,7 +134,7 @@ fn main() {
             "Radian Automated TOML-packages Handler".bold(), version.yellow(), config.repo.url.yellow(), overlays_formatted.yellow()
         );
     } else if info {
-        println!("[rad] info:\nDEPENDENCIES");
+        println!("[rad] Info:\nDEPENDENCIES");
         let status = Command::new("which").arg("which").stdout(Stdio::null()).stderr(Stdio::null()).status();
         match status {
             Ok(s) if s.success() => println!("  - which: {}", "found".green()),
@@ -111,14 +156,14 @@ fn main() {
             version.yellow()
         );
     } else if sync {
-        println!("[rad] updating package index");
+        println!("[rad] Updating package index");
         let mut all_sources = vec![config.repo.url.clone()];
         all_sources.extend(config.repo.overlays.iter().cloned());
 
         for src in all_sources {
             if src.starts_with("http://") || src.starts_with("https://") {
                 match rad::index::refresh_overlay_index(&src) {
-                    Ok(_) => println!("[rad] index updated: {}", src),
+                    Ok(_) => println!("[rad] Index updated: {}", src),
                     Err(e) => eprintln!("[rad] {} {} ({})", "Error:".red(), e, src),
                 }
             } else {
@@ -130,8 +175,16 @@ fn main() {
             eprintln!("[rad] {} {}", "removal error:".red(), e);
         }
     } else if clear {
-        println!("[rad] clearing cache and build remains");
-        clear_cache();
+        if let Some(ref pkg) = install_pkg {
+            if let Err(e) = remove_package(pkg) {
+                eprintln!("[rad] {} {}", "removal error:".red(), e);
+                std::process::exit(1);
+            }
+        } else {
+            println!("[rad] Clearing cache and build remains");
+            clear_cache();
+        }
+
     } else if list {
         let db_path = "/var/lib/rad/installed";
 
@@ -166,22 +219,29 @@ fn main() {
             println!("[rad] Total packages installed: {}", names.len());
         }
     } else if hello {
-        println!("Hi there, bro");
-    } else if let Some(name) = install_pkg {
-        let mut processing = HashSet::new();
-        run_install(install_package(&name, prefix, false, true, true, local, &mut processing));
+        println!("Hei, Comrade");
+
     } else if let Some(name) = force_pkg {
         let mut processing = HashSet::new();
         run_install(install_package(&name, prefix, true, true, true, local, &mut processing));
-    } else if let Some(name) = build_pkg {
+    } 
+    else if let Some(name) = build_pkg {
         let mut processing = HashSet::new();
         run_install(install_package(&name, prefix, true, true, false, local, &mut processing));
     } else if let Some(name) = pkg_info {
         let mut processing = HashSet::new();
         package_info(&name, local, &mut processing);
-    } else {
+    } else if let Some(name) = install_pkg {
+        let mut processing = HashSet::new();
+        run_install(install_package(&name, prefix, false, true, true, local, &mut processing));
+    } else if let Some(name) = old_install_pkg {
+        let mut processing = HashSet::new();
+        println!("[rad] {} '-i' option does nothing, you could write it just as 'rad {}'", "Warning:".purple(), name);
+        run_install(install_package(&name, prefix, false, true, true, local, &mut processing));
+    }
+    else {
         eprintln!(
-            "[rad] {} try -h or --help to learn how to specify arguments correctly",
+            "[rad] {} i don't know what to do, Comrade!",
             "Error:".red()
         );
     }

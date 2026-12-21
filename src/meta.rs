@@ -8,13 +8,15 @@ pub struct InstalledMeta {
     pub category: String,
     pub depends: Vec<String>,
     pub installed_at: String,
+    #[serde(default)]
+    pub use_flags: Vec<String>,
 }
 
 pub fn meta_path(atom: &str) -> String {
     format!("/var/lib/rad/meta/{}.toml", atom)
 }
 
-pub fn write_meta(atom: &str, version: &str, category: &str, depends: &[String]) -> std::io::Result<()> {
+pub fn write_meta(atom: &str, version: &str, category: &str, depends: &[String], use_flags: &[String]) -> std::io::Result<()> {
     let path = meta_path(atom);
     if let Some(parent) = Path::new(&path).parent() {
         fs::create_dir_all(parent)?;
@@ -24,6 +26,7 @@ pub fn write_meta(atom: &str, version: &str, category: &str, depends: &[String])
         category: category.to_string(),
         depends: depends.to_vec(),
         installed_at: chrono::Utc::now().to_rfc3339(),
+        use_flags: use_flags.to_vec(),
     };
     fs::write(path, toml::to_string_pretty(&meta).unwrap())
 }

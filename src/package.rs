@@ -1,9 +1,10 @@
 use crate::config::load_config;
 use crate::index;
-use std::collections::HashSet;
+use std::collections::{HashSet, BTreeMap};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::LazyLock;
 use colored::Colorize;
 use serde::Deserialize;
 use regex::Regex;
@@ -27,6 +28,52 @@ pub struct Package {
     pub multilib_configure_args: Vec<String>,
     pub post_install: Vec<String>,
     pub verbose: bool,
+    pub use_flags: BTreeMap<String, UseFlag>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum UseValue {
+    Pair([String; 2]),
+    Single(String),
+}
+
+impl UseValue {
+    fn pick(&self, on: bool) -> &str {
+        match (self, on) {
+            (UseValue::Pair(p), true)  => &p[0],
+            (UseValue::Pair(p), false) => &p[1],
+            (UseValue::Single(s), true) => s,
+            (UseValue::Single(_), false) => "",
+        }
+    }
+}
+#[derive(Debug, Deserialize, Default)]
+pub struct UseFlag {
+    #[serde(default, deserialize_with = "string_or_array")]
+    pub depends: Vec<String>,
+    #[serde(flatten)]
+    pub vars: BTreeMap<String, UseValue>,
+}
+
+impl Package {
+    pub fn effective_depends(&self, enabled: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for d in &self.depends {
+            if !out.contains(d) {
+                out.push(d.clone());
+            }
+        }
+        for (flag, def) in &self.use_flags {
+            if enabled.iter().any(|f| f == flag) {
+                for d in &def.depends {
+                    if !out.contains(d) {
+                        out.push(d.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 #[derive(Debug)]
@@ -141,6 +188,8 @@ struct RawToml {
     package: RawPackageSection,
     #[serde(default)]
     build: RawBuildSection,
+    #[serde(default, rename = "use")]
+    use_flags: BTreeMap<String, UseFlag>,
 }
 impl Package {
 
@@ -235,6 +284,7 @@ impl TryFrom<RawToml> for Package {
             multilib_configure_args,
             post_install,
             verbose,
+            use_flags: raw.use_flags,
         })
     }
 }
@@ -269,14 +319,32 @@ pub fn fetch_package(pkg_name: &str) -> Result<String, String> {
     Ok(dest)
 }
 
-pub fn interpolate_cmd(cmd: &str, current_pkg: &Package, current_version: &str) -> String {
-    let result = cmd
+static USE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\{use\.([A-Za-z0-9_\-]+)(?:\.([A-Za-z0-9_]+))?\}").unwrap()
+});
+static ATOM_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\{([a-zA-Z0-9_\-]+/[a-zA-Z0-9_\-]+)\.([a-zA-Z0-9_]+)\}").unwrap()
+});
+
+pub fn interpolate_cmd(cmd: &str, current_pkg: &Package, current_version: &str, enabled: &[String]) -> String {
+    let result = USE_RE.replace_all(cmd, |c: &regex::Captures| {
+        let flag = &c[1];
+        let Some(table) = current_pkg.use_flags.get(flag) else {
+            eprintln!("[rad] {} use flag '{}' is not defined in package", "Warning:".purple(), flag);
+            return String::new();
+        };
+        let on = enabled.iter().any(|f| f == flag);
+        match c.get(2) {
+            Some(var) => table.vars.get(var.as_str()).map(|v| v.pick(on).to_string()).unwrap_or_default(),
+            None => table.vars.values().map(|v| v.pick(on)).filter(|s| !s.is_empty())
+                         .collect::<Vec<_>>().join(" "),
+        }
+    }).to_string();
+    let result = result
         .replace("{version}", current_version)
         .replace("{name}", &current_pkg.name);
 
-    let re = Regex::new(r"\{([a-zA-Z0-9_\-]+/[a-zA-Z0-9_\-]+)\.([a-zA-Z0-9_]+)\}").unwrap();
-
-    re.replace_all(&result, |caps: &regex::Captures| {
+    ATOM_RE.replace_all(&result, |caps: &regex::Captures| {
         let atom = &caps[1];
         let field = &caps[2];
 
@@ -285,7 +353,7 @@ pub fn interpolate_cmd(cmd: &str, current_pkg: &Package, current_version: &str) 
                 if let Some(installed_meta) = crate::meta::read_meta(atom) {
                     installed_meta.version
                 } else {
-                    eprintln!("[rad] warning: package '{}' is not installed for placeholder substitution", atom);
+                    eprintln!("[rad] {} package '{}' is not installed for placeholder substitution", "Warning:".purple(), atom);
                     format!("{}-NOT-INSTALLED", atom)
                 }
             }
@@ -300,6 +368,41 @@ pub fn parse_package(path: &str) -> Result<Package, String> {
         .map_err(|e| format!("invalid toml in {}: {}", path, e))?;
 
     raw.try_into()
+}
+
+fn format_use_flags(
+    pkg: &Package,
+    current_enabled: &[String],
+    installed_enabled: Option<&[String]>,
+) -> String {
+    if pkg.use_flags.is_empty() {
+        return String::new();
+    }
+
+    let parts: Vec<String> = pkg
+        .use_flags
+        .keys()
+        .map(|flag| {
+            let now_on = current_enabled.iter().any(|f| f == flag);
+            let sign = if now_on { "+" } else { "-" };
+
+            let changed = installed_enabled.map_or(false, |prev| {
+                let prev_on = prev.iter().any(|f| f == flag);
+                prev_on != now_on
+            });
+
+            let marker = if changed { "*" } else { "" };
+            let token = format!("{}{}{}", sign, flag, marker);
+
+            if now_on {
+                token.green().to_string()
+            } else {
+                token.dimmed().to_string()
+            }
+        })
+        .collect();
+
+    format!("\n  - USE: {}", parts.join(" "))
 }
 
 pub fn package_info(pkg_name: &str, local: bool, processing: &mut HashSet<String>) {
@@ -338,7 +441,7 @@ pub fn package_info(pkg_name: &str, local: bool, processing: &mut HashSet<String
     let pkg = match parse_package(&rad_path) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("[rad] {} {}", "parse error:".red(), e);
+            eprintln!("[rad] {} {}", "Parse error:".red(), e);
             processing.remove(pkg_name);
             return
         }
@@ -376,7 +479,7 @@ pub fn package_info(pkg_name: &str, local: bool, processing: &mut HashSet<String
     let target_version = version::latest(&pkg.version)
         .cloned()
         .unwrap_or_default();
-    let installed_version_msg = match meta {
+    let installed_version_msg = match &meta {
         Some(m) if Path::new(&format!("/var/lib/rad/meta/{}.toml", atom)).exists() => {
             let status = version::status(&m.version, &pkg.version);
             let shown = if pkg.version.contains(&m.version) {
@@ -397,11 +500,16 @@ pub fn package_info(pkg_name: &str, local: bool, processing: &mut HashSet<String
 
     let available_versions = version::sorted_desc(&pkg.version).join(", ");
     let current_source = pkg.get_source_for_version(&target_version);
+
+    let current_use = config.use_cfg.effective(&atom);
+    let installed_use = meta.as_ref().map(|m| m.use_flags.as_slice());
+
+    let use_line = format_use_flags(&pkg, &current_use, installed_use);
     println!(
         "[rad] Info about {}{}:\n  \
         - {}\n  \
         - Package origin: {}\n\
-        {}  - Version: {}{}; Available: {}",
+        {}  - Version: {}{}; Available: {}{}",
         atom.yellow(),
         if pkg.unfree { " [PROPRIETARY]".red() } else { "".red() },
         pkg.description,
@@ -409,6 +517,7 @@ pub fn package_info(pkg_name: &str, local: bool, processing: &mut HashSet<String
         if !pkg.unfree { format!("  - Package source: {}\n", current_source) } else { "".to_string() },
         pkg_latest_version,
         installed_version_msg,
-        format!("{}", available_versions.trim_end_matches('\n'))
+        format!("{}", available_versions.trim_end_matches('\n')),
+        use_line,
     );
 }

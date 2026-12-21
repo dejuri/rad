@@ -4,11 +4,11 @@
 ![Logo](https://raw.githubusercontent.com/dejuri/rad/main/logo.png)
 
 # rad
-rad is a source-based package manager designed for Radian GNU/Linux and other LFS-based (Linux From Scratch) GNU/Linux systems; it utilizes easy-to-edit package headers in TOML format. rad enables the creation of overlays and offers flexibility in package editing. This is actually LFS level of flexibility
+rad is a source-based package manager designed for Radian GNU/Linux and other LFS-based (GNU/Linux From Scratch) GNU/Linux systems; it utilizes easy-to-edit package headers in TOML format. rad enables the creation of overlays and offers flexibility in package editing. This is actually LFS level of flexibility
 
-For me, i think you should not place 100% trust in any package repository. Actually we all know what one time happened on AUR repository. So just be careful. Remember: repositories are controlled by others, not always by you. This can sometimes lead to problems with drivers, libraries, and other stuff, as the contents of each repository are shaped by the subjective views and decisions of its maintainer. And if we look in this way, rad is more flexible that portage, as it gives to you possibility to edit repository in very simple way
+For me, i think you should not entirely trust any package repository. Actually we all know what one time happened on AUR repository. So just be careful. Remember: repositories are controlled by others, not always by you. This can sometimes lead to problems with drivers, libraries, and other stuff, as the contents of each repository are shaped by the subjective views and decisions of its maintainer. And if we look in this way, rad is more flexible that portage, as it gives to you possibility to edit repository in very simple way
 
-So ok, rad is not a regular package manager. This utility helps to built your own repository, manage package versions and files, like a regular package manager. It solves the issue of untrust for centralized repository, and solves LFS issue of the system upgrading pain. And still rad usually manages system packages built from source using TOML package headers, and of course rad can install binaries, because the toml headers are almost a scripts, a little bit easier
+So OK, rad is not a regular package manager. This utility helps to built your own repository, manage package versions and files, like a regular package manager. It solves the issue of untrust for centralized repository, and solves LFS issue of the system upgrading pain. And still rad usually manages system packages built from source using TOML package headers, and of course rad can install binaries, because the toml headers are almost a scripts, a little bit easier
 
 rad is abbreviation for Radian Automated TOML-packages Handler, though it is "rath"
 
@@ -62,7 +62,7 @@ Then install rad into the system (execute as root)
 cp ./target/release/rad /usr/bin
 ```
 
-Now you have to create the config file (`/etc/rad/config.toml`), or just copy the example one and edit it (as root)
+Now you have to create the configuration file (`/etc/rad/config.toml`), or just copy the example one and edit it (as root)
 
 ```sh
 mkdir /etc/rad -p
@@ -80,34 +80,71 @@ That's all!
 ### P.S. If you want you can install rad from rad itself now
 
 ```sh
-rad -i rad
+rad rad
 ```
 
 ## To get help of the usage
-You might execute `rad -h` firstly, to see available arguments and how to use rad properly.
+You should run `rad --help` firstly to see available arguments and how to use rad
 
 ## Examples
-Ok, you need now to understand how to describe own package. You can look for the examples in [repository](https://github.com/dejuri/radpkg), or look at this example of hello package, remember, they must be at .toml format, or rad won't find them
+OK, you need now to understand how to describe own package. You can look for the examples in [repository](https://github.com/dejuri/radpkg), or look at this example of `tes3mp` package, it's pretty hard example, but here you could understand it better. Remember, they must be at `.toml` format, or rad won't find them
+
 ```toml
-[package] # This section describes the package toml
-name = "hello" # Package name ofc
-version = "2.12.1" # Package version, important for rad to update this package, please use this
-description = "GNU Hello - the classic greeting program" # Package description, you understand this
-source = "https://ftp.gnu.org/gnu/hello/hello-2.12.1.tar.gz" # Package source (required if 'unfree' is disabled)
-unfree = false # If true, you are not chad and your package has closed source (-rep)
+[package]
+name = "tes3mp"
+version = "0.8.1"
+description = "TES3MP: multiplayer for OpenMW"
+source = "https://github.com/TES3MP/openmw-tes3mp/archive/refs/tags/tes3mp-0.8.1.tar.gz"
+sha256 = "0c22375e1add643fbd194d9dc609a152a8b868f6c264d0dd106f29cc0654f5f8"
 
-[build] # This section describes how to compile/install this package
-system = "autotools" # The build compiler structure, available: autotools, python, cargo, make, cmake, meson, or manual (unique, this mean instead of 'configure_args' you need to fill in 'build_commands' and 'install_commands' sections)
-multilib_support = false # If enabled, package will build two times (one for 32 bit, this is only multilib rad supports for now)
-depends = "" # Package dependencies, they can be specified as "this,way", or ["this", "massive", "WW"]
-configure_args = [ "" ] # Arguments for configure in different compilers
-post_install = [ "" ] # What to do after package installation if needed
-verbose = false # If enabled, this means forcing verbose output during package installation (which resolves the menuconfig issue)
+[build]
+system = "manual"
+depends = "media-video/ffmpeg4,dev-games/openscenegraph,dev-games/mygui,sci-physics/bullet,media-libs/openal,dev-libs/boost,media-libs/sdl2-compat,dev-lang/luajit,net-libs/raknet-tes3mp,dev-qt/qtbase5,app-arch/lz4,app-arch/unshield,x11-libs/libXt,dev-games/tes3mp-corescripts"
+build_commands = [
+'''
+sed -i 's/addr((void\*)(addr))/addr(addr)/' apps/openmw-mp/Script/Types.hpp
+sed -i '1i #include <list>' apps/openmw/mwstate/charactermanager.hpp
+cmake -S . -B build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=$PREFIX \
+  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+  -DCMAKE_POLICY_DEFAULT_CMP0167=NEW \
+  -DCMAKE_CXX_FLAGS="-fpermissive -include cstdint -include algorithm -include limits -include cstring -include memory" \
+  -DCMAKE_PREFIX_PATH="/opt/ffmpeg4;/opt/qt5" \
+  -DCMAKE_INSTALL_RPATH="/opt/ffmpeg4/lib;/opt/qt5/lib" \
+  -DDESIRED_QT_VERSION=5 \
+  -DBUILD_OPENMW_MP=ON -DBUILD_OPENMW={use.openmw.BUILD_OPENMW} \
+  -DBUILD_BROWSER={use.browser.BUILD_BROWSER} -DBUILD_LAUNCHER={use.launcher.BUILD_LAUNCHER} \
+  -DBUILD_BSATOOL=OFF -DBUILD_ESMTOOL=OFF -DBUILD_ESSIMPORTER=ON \
+  -DBUILD_OPENCS=OFF -DBUILD_WIZARD={use.wizard.BUILD_WIZARD} -DBUILD_MWINIIMPORTER=ON \
+  -DBUILD_NIFTEST=OFF \
+  -DRakNet_INCLUDES=$PREFIX/include/raknet \
+  -DRakNet_LIBRARY_RELEASE=$PREFIX/lib/libRakNetLibStatic.a \
+  -DRakNet_LIBRARY_DEBUG=$PREFIX/lib/libRakNetLibStatic.a
+cmake --build build -j$RAD_CORES
+'''
+]
+install_commands = [
+'''
+DESTDIR=$DESTDIR cmake --install build
+'''
+]
+
+[use.wizard]
+"BUILD_WIZARD" = ["ON", "OFF"]
+
+[use.browser]
+"BUILD_BROWSER" = ["ON", "OFF"]
+
+[use.openmw]
+"BUILD_OPENMW" = ["ON", "OFF"]
+
+[use.launcher]
+"BUILD_LAUNCHER" = ["ON", "OFF"]
 ```
-
 Understand? And now if you created own packages repository, you can use them already without publishing somewhere and creating repository. This means you can just use local packages. How? In `/etc/rad/config.toml` you can add `overlays` massive in `[repo]` section. Just look:
 ```toml
-# repo section of config.toml
+# repo section of /etc/rad/config.toml
 [repo]
 url = "https://raw.githubusercontent.com/dejuri/radpkg/main/stable-13"
 overlays = [
@@ -129,14 +166,14 @@ How to create a local overlay? Here, it is pretty easy
 mkdir -p ~/.rad/overlays/ # it is not necessary to make the same directory, it could be in ~/radolf or something
 cd ~/.rad/overlays/
 ```
-Then, you should clone repository of rad pkgs, because it already has bunch of packages, why would you write own nvidia-drivers? :)
+Then, you should clone repository of rad packages, because it already has bunch of packages, why would you write own nVidia drivers package? :)
 ```sh
 git clone https://github.com/dejuri/radpkg radolf # as example
 cd radolf/stable-13
 ```
 
-Now you have the overlay, you can change packages here of default radpkg repository. Run `ls` to see what categories are here
-If some packages you dont want to edit, better to remove them for not updating them manually, i sometimes update package headers in repository
+Now you have the overlay, you can change packages here of default 'radpkg' repository. Run `ls` to see what categories are here
+If some packages you don't want to edit, better to remove them for not updating them manually, i sometimes update package headers in repository
 
 If you remove or add new packages in the overlay, be sure to run
 ```sh
@@ -144,7 +181,7 @@ If you remove or add new packages in the overlay, be sure to run
 ```
 
 This will generate packages.index. This is necessary for rad to search packages in categories. So don't forget this
-And after all of these work, you need to add overlay in config, then rad will use it (as root of course)
+And after all of these work, you need to add overlay in configuration file, then rad will use it (as root of course)
 ```toml
 [repo]
 overlays = [
@@ -154,17 +191,17 @@ overlays = [
 
 So now you understand that you can do overlays very easily. Also if you did it you can tell me, maybe i should correct something :)
 
-Uhhh, but if you don't want overlay, if the basic repo is enabled in config, you already can use it. Try do (as root)
+But if you don't want overlay, if the basic repo is enabled in configuration file, you already can use it. Try do (as root)
 ```sh
 rad --sync
 ```
-Then the package index will be downloaded and used. Try to check info about some package
+Then the package index will be downloaded and used. Try to check info about some package (can be done as default non-root user)
 ```sh
 rad -P <atom>
 ```
 This will give you info for your package, if you see this package and rad give information about local package, you can use it. Try to install it (as root)
 ```sh
-rad -i <atom>
+rad <atom>
 ```
 That's all, if no errors, you've installed your package. Now rad remember the installed files of package by the register, you can view
 ```sh
@@ -182,15 +219,15 @@ If you encounter a problem or find any errors, please create a [new issue](https
 ## What now?
 You better know why you've installed it. Remember, the code is open, i think you have rights to know what are you installing, yes?
 
-Ok, so what now, you can create your repository of packages, install it, and rad will control it, it is good. This is the stability.
+OK, so what now, you can create your repository of packages, install it, and rad will control it, it is good. This is the stability.
 
 You can just make a system built with rad, a Radian, and i have a project and done some progress. I use it on desktop but it is a hard experience sometimes, don't forget that it is an experimental project for now. But still, good luck, Comrade, do what you find needed in this
 
 ## Contact
 Also, if you are interested in this project, i may need your help, because i work at this alone and this takes pretty much time. You can contact me there:
 
-Telegram: https://t.me/bloha_e25
-Or mail: thyripgn@protonmail.com
+* Telegram: https://t.me/bloha_e25
+* Or mail: thyripgn@protonmail.com
 
 ## License
 
