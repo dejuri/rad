@@ -13,25 +13,23 @@
 
   <style>
     :root {
-      --bg: #211604;
-      --bg-gradient: #3a2a0c;
-      --card: #2d2007;
+      --bg: #000000;
+      --card: #363025;
       --muted: #ecc802;
       --accent: #feea60;
       --text: #f4edd4;
       --code-bg: #170f03;
-      --border: rgba(252, 216, 96, 0.15);
       --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
     }
     
-    color-scheme: dark;
+    :root { color-scheme: dark; }
 
     * { box-sizing: border-box; }
 
     html, body { 
       margin: 0; 
       padding: 0;
-      background: linear-gradient(180deg, var(--bg) 0%, var(--bg-gradient) 100%); 
+      background: var(--bg);
       background-attachment: fixed;
       color: var(--text);
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -39,12 +37,12 @@
     }
 
     .container { 
-      max-width: 820px; 
-      margin: 40px auto; 
+
+
       padding: 40px; 
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 16px; 
+
       box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
     }
 
@@ -160,9 +158,21 @@
       color: #fff;
       border-bottom-style: solid;
     }
-
-    .section { margin-top: 0; }
-
+.topbar {
+  position: sticky;   /* лишається вгорі під час прокручування */
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 24px;
+  padding: 12px 16px;
+  background: #170f03;
+  border-bottom: 1px solid #fcd86030;
+}
+.topbar a { color: #f4edd4; text-decoration: none; border: 0; }
+.topbar a:hover,
+.topbar a[aria-current="page"] { color: #feea60; }
     footer { 
       margin-top: 40px; 
       padding-top: 20px;
@@ -182,6 +192,11 @@
 <body>
   <main class="container" role="main">
     <header>
+      <nav class="topbar">
+        <a href="index.html" aria-current="page">rad</a>
+        <a href="packages.html">Packages</a>
+        <a href="https://github.com/dejuri/rad">GitHub</a>
+      </nav>
       <div class="logo">
         <img src="https://raw.githubusercontent.com/dejuri/rad/main/logo.png" alt="rad logo">
       </div>
@@ -191,6 +206,8 @@
       </div>
     </header>
 
+    <nav><a href="packages.html">Browse and search packages examples in radpkg repo</a></nav>
+    
     <div class="content">
       <section class="section">
         <p><strong>rad</strong> is a source-based package manager for Radian GNU/Linux and other LFS-built GNU/Linux systems based on using easy-writable TOML package headers. It stands for writing an overlay with ability to edit packages flexible as high as on default LFS. It usually manages system packages built from source using TOML package headers, but you still can install binaries with it.</p>
@@ -202,7 +219,7 @@
         <h2>Dependencies</h2>
         <p>If you use LFS, you probably have most of these dependencies installed, but be sure you've got everything, otherwise you'll get an error one day.</p>
         <ul>
-          <li><code>cargo</code> (building rad and runtime)</li>
+          <li><code>rust, cargo</code> (building rad and runtime)</li>
           <li><code>make</code> (runtime)</li>
           <li><code>cmake</code> (runtime)</li>
           <li><code>meson</code> (runtime)</li>
@@ -243,12 +260,12 @@ cp ./examples/config.toml /etc/rad/</code></pre>
         <p>That's all!</p>
 
         <h3>P.S. If you want you can install rad from rad itself now</h3>
-        <pre><code>rad -i rad</code></pre>
+        <pre><code>rad rad</code></pre>
       </section>
 
       <section class="section">
         <h2>To get help of the usage</h2>
-        <p>You might execute <code>rad -h</code> firstly, to see available arguments and how to use rad properly.</p>
+        <p>You might execute <code>rad --help</code> firstly, to see available arguments and how to use rad properly.</p>
       </section>
 
       <section class="section">
@@ -272,7 +289,7 @@ configure_args = [ "" ]</code></pre>
 url = "https://raw.githubusercontent.com/dejuri/radpkg/main/stable-13"
 overlays = [
 	"~/radpkg/overlay",
-	"https://raw.githubusercontent.com/adolfAVGN/radpkg/main"
+	"https://raw.githubusercontent.com/adolfAVGN/radpkg/main"  # overlays win over url
 ]</code></pre>
 
         <p>You should add local or hosted overlays! This is pretty nice. But don't forget, it must contain <code>packages.index</code> in it. Use this script to generate it fast:</p>
@@ -310,7 +327,7 @@ overlays = [
         <pre><code>rad -P &lt;atom&gt;</code></pre>
 
         <p>This will give you info for your package, if you see this package and rad give information about local package, you can use it. Try to install it (as root):</p>
-        <pre><code>rad -i &lt;atom&gt;</code></pre>
+        <pre><code>rad &lt;atom&gt;</code></pre>
 
         <p>That's all, if no errors, you've installed your package. Now rad remember the installed files of package by the register, you can view:</p>
         <pre><code>cat /var/lib/rad/installed/&lt;atom&gt;</code></pre>
@@ -318,7 +335,50 @@ overlays = [
         <p>You will get the list of installed files. It also supports symlinks, don't worry about it.</p>
 
         <p>Rad, like other basic package managers, can remove installed package (as root):</p>
-        <pre><code>rad -r &lt;atom&gt;</code></pre>
+        <pre><code>rad -C &lt;atom&gt;</code></pre>
+        <p><code>rad -i &lt;atom&gt;</code> still works for compatibility, but prints a warning. Just write <code>rad &lt;atom&gt;</code>.</p>
+      </section>
+
+      <section>
+        <h2>Commands</h2>
+        <pre><code>rad &lt;atom&gt;            # install
+rad &lt;atom&gt;@&lt;version&gt;  # a version or prefix: rad linux@6.18
+rad -P &lt;atom&gt;         # package info
+rad -b &lt;atom&gt;         # build without installing
+rad -f &lt;atom&gt;         # force installation
+rad -C &lt;atom&gt;         # remove a package
+rad -C                # clear cache and build remains
+rad -s                # sync package indexes
+rad -L                # list installed packages
+rad -I                # dependencies and config
+rad -l ./hello        # install from local hello.toml
+rad -v &lt;atom&gt;         # full build output</code></pre>
+        <p>An atom is <code>category/name</code>. The name alone works if it is not ambiguous.</p>
+      </section>
+
+      <section>
+        <h2>Versions and USE flags</h2>
+        <p>One header can hold several versions. <code>sources</code> (and <code>sha256</code>) follow the order of <code>versions</code>:</p>
+        <pre><code>[package]
+name = "example"
+versions = ["1.0", "2.0"]
+sources = ["https://example.org/1.0.tar.gz", "https://example.org/2.0.tar.gz"]
+
+[build]
+system = "manual"   # or autotools, cmake, meson, cargo, python, make
+build_commands = "./configure --prefix=$PREFIX {use.x11.OPT} &amp;&amp; make -j$RAD_CORES"
+install_commands = "make DESTDIR=$DESTDIR install"
+
+[use.x11]
+depends = "x11-libs/libX11"
+OPT = ["--with-x", "--without-x"]   # [enabled, disabled]</code></pre>
+        <p>Enable flags globally or per package in <code>config.toml</code>. A leading <code>-</code> disables a flag:</p>
+        <pre><code>[use]
+flags = ["wayland", "x11", "-systemd"]
+
+[use.package]
+"games-engines/tes3mp" = ["-browser"]</code></pre>
+        <p>Commands can also use <code>{name}</code>, <code>{version}</code> and <code>{category/name.version}</code> (version of an installed package). Packages with <code>unfree = true</code> need <code>allow_unfree = true</code> in <code>[build]</code>. If <code>/tmp</code> fills up, rad can continue the build in <code>spill_dir</code>.</p>
       </section>
 
       <section class="section">
