@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>radpkg packages</title>
+<link rel="icon" href="https://raw.githubusercontent.com/dejuri/rad/main/logo.png">
+<style>
+:root{color-scheme:dark;--bg: #000000;--card: #363025;--code:#170f03;--accent:#feea60;--text:#f4edd4;--line:#fcd86030}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1100px;padding:20px;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+a{color:var(--accent)}
+.bar,main{display:flex;gap:12px;flex-wrap:wrap}
+input,select,button{font:inherit;color:inherit;background:var(--code);border:1px solid var(--line);border-radius:6px;padding:8px}
+input{flex:1;min-width:200px}
+#list{flex:1 1 260px;max-height:75vh;overflow:auto;margin:0;padding:0;list-style:none}
+#list a{display:block;padding:6px 8px;text-decoration:none;border-bottom:1px solid var(--line)}
+#list a[aria-current]{background:var(--card)}
+#list small{display:block;color:var(--text);opacity:.7}
+article{flex:2 1 420px;min-width:0;background:var(--card);border-radius:10px;padding:0 20px 20px;overflow-wrap:anywhere}
+pre{background:var(--code);padding:12px;border-radius:8px;overflow:auto;overflow-wrap:normal}
+</style>
+</head>
+<body>
+<p><a href="index.html">rad documentation</a></p>
+<h1>radpkg packages</h1>
+<div class="bar">
+<input id="q" type="search" placeholder="Search by name or description" aria-label="Search packages">
+<select id="repo" aria-label="Repository"><option>stable-13</option><option>git</option></select>
+<select id="cat" aria-label="Category"></select>
+</div>
+<p id="status" role="status"></p>
+<main><ul id="list"></ul><article id="view"><p>Choose a package to see its header.</p></article></main>
+<script type="module">
+import {parse} from 'https://cdn.jsdelivr.net/npm/smol-toml@1.3.1/+esm';
+const BASE='https://raw.githubusercontent.com/dejuri/radpkg/main/';
+const $=id=>document.getElementById(id);
+const el=(tag,text,props={})=>Object.assign(document.createElement(tag),{textContent:text},props);
+const arr=v=>Array.isArray(v)?v:String(v??'').split(/,|&&/).map(s=>s.trim()).filter(Boolean);
+let repo,atoms=[],cache=new Map(),indexed=false;
+
+function load(atom){
+  const url=BASE+repo+'/'+atom+'.toml';
+  if(!cache.has(url))cache.set(url,fetch(url).then(async r=>{
+    if(!r.ok)throw Error('HTTP '+r.status);
+    const raw=await r.text();
+    try{return {raw,data:parse(raw)}}catch{return {raw,data:{}}}
+  }).catch(e=>{cache.delete(url);throw e}));
+  return cache.get(url);
+}
+const desc=new Map();
+async function indexDescriptions(){
+  if(indexed)return; indexed=true;
+  const r=repo,queue=[...atoms];
+  let done=0,failed=0;
+  await Promise.all(Array.from({length:8},async()=>{
+    while(queue.length&&r===repo){
+      const a=queue.shift();
+      try{const d=(await load(a)).data.package?.description||'';if(r===repo)desc.set(a,d)}catch{failed++}
+      if(r===repo&&(++done%40===0||done===atoms.length)){
+        $('status').textContent=`Reading descriptions: ${done} of ${atoms.length}`;render();
+      }
+    }
+  }));
+  if(r===repo&&failed){indexed=false;$('status').textContent=`${failed} descriptions did not load. Keep typing to retry.`}
+  else if(r===repo)render();
+}
+function route(){
+  const [r,c,n]=location.hash.slice(1).split('/');
+  return {repo:r==='git'?'git':'stable-13',atom:c&&n?c+'/'+n:''};
+}
+function render(){
+  const q=$('q').value.trim().toLowerCase(),c=$('cat').value,cur=route().atom;
+  const found=atoms.filter(a=>(!c||a.startsWith(c+'/'))&&(a+' '+(desc.get(a)||'')).toLowerCase().includes(q))
+    .sort((a,b)=>(b.split('/')[1]===q)-(a.split('/')[1]===q));
+  $('list').replaceChildren(...found.map(a=>{
+    const li=el('li',''),link=el('a',a,{href:`#${repo}/${a}`});
+    if(a===cur)link.setAttribute('aria-current','true');
+    if(desc.get(a))link.append(el('small',desc.get(a)));
+    li.append(link);return li;
+  }));
+  if(!q||!$('status').textContent.startsWith('Reading')||indexed)$('status').textContent=found.length?`${found.length} packages`:'No packages match. Try a shorter query or another category.';
+}
+async function show(atom){
+  const v=$('view');
+  v.replaceChildren(el('p','Loading '+atom));
+  try{
+    const {raw,data}=await load(atom);
+    if(route().atom!==atom)return;
+    const p=data.package||{},b=data.build||{};
+    v.replaceChildren(el('h2',atom),el('p',p.description||''),el('pre','rad '+atom));
+    const row=(k,val)=>{if(val)v.append(el('p',k+': '+val))};
+    row('Versions',arr(p.versions??p.version).join(', '));
+    row('Build system',b.system);
+    if(p.unfree)row('License','unfree, needs allow_unfree = true');
+    const deps=arr(b.depends);
+    if(deps.length){
+      const d=el('p','Depends on: ');
+      deps.forEach((x,i)=>{
+        const hit=atoms.find(a=>a===x||a.split('/')[1]===x);
+        d.append(i?', ':'',hit?el('a',x,{href:`#${repo}/${hit}`}):x);
+      });
+      v.append(d);
+    }
+    row('USE flags',Object.keys(data.use||{}).join(', '));
+    for(const s of arr(p.sources??p.source)){
+      const line=el('p','Source: ');
+      line.append(/^https?:/.test(s)?el('a',s,{href:s,rel:'noopener'}):s);v.append(line);
+    }
+    row('SHA-256',arr(p.sha256??p.hash).join(', '));
+    v.append(el('h3','Package header'),el('pre',raw));
+  }catch(e){v.replaceChildren(el('p',`Could not load ${atom} (${e.message}). Reload the page to retry.`))}
+}
+async function go(){
+  const r=route();
+  if(r.repo!==repo){
+    repo=$('repo').value=r.repo;atoms=[];desc.clear();indexed=false;render();
+    $('status').textContent='Loading package index';
+    try{
+      const res=await fetch(BASE+r.repo+'/packages.index');
+      if(!res.ok)throw Error('HTTP '+res.status);
+      const list=(await res.text()).split('\n').map(s=>s.trim()).filter(Boolean);
+      if(repo!==r.repo)return;
+      atoms=list;
+    }catch(e){repo=undefined;$('status').textContent=`Could not load the index (${e.message}). Reload the page to retry.`;return}
+    $('cat').replaceChildren(el('option','All categories',{value:''}),...[...new Set(atoms.map(a=>a.split('/')[0]))].map(c=>el('option',c)));
+    if($('q').value)indexDescriptions();
+  }
+  render();
+  if(route().atom)show(route().atom);
+}
+$('q').oninput=()=>{render();if(atoms.length)indexDescriptions()};
+$('cat').onchange=render;
+$('repo').onchange=()=>location.hash=$('repo').value;
+onhashchange=go;
+go();
+</script>
+</body>
+</html>
